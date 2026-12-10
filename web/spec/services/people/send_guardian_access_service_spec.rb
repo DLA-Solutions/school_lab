@@ -3,6 +3,8 @@
 require "rails_helper"
 
 RSpec.describe People::SendGuardianAccessService do
+  include ActiveJob::TestHelper
+
   let(:school) { create(:school) }
   let(:guardian) { create(:guardian, school: school, email: "mae@example.com") }
 
@@ -55,6 +57,35 @@ RSpec.describe People::SendGuardianAccessService do
       expect { described_class.call(guardian: guardian) }.not_to change(Membership, :count)
     end
 
+    it "does not re-invite when a valid invite token is still active" do
+      described_class.call(guardian: guardian)
+      membership = school.memberships.last
+      clear_enqueued_jobs
+
+      expect(membership.reload.status).to eq("invited")
+      expect(MembershipInviteToken.active.count).to eq(1)
+
+      expect do
+        described_class.call(guardian: guardian)
+      end.not_to have_enqueued_job(People::InviteMembershipNotificationJob)
+
+      expect(MembershipInviteToken.active.count).to eq(1)
+      expect(deliveries.size).to eq(0)
+    end
+
+    it "resends the invite after the previous token has expired" do
+      described_class.call(guardian: guardian)
+      membership = school.memberships.last
+      membership.membership_invite_tokens.active.sole.update!(expires_at: 1.day.ago)
+      clear_enqueued_jobs
+
+      expect do
+        described_class.call(guardian: guardian)
+      end.to have_enqueued_job(People::InviteMembershipNotificationJob).with(membership.id, kind_of(String))
+
+      expect(MembershipInviteToken.active.count).to eq(1)
+    end
+
     # Asking someone who already has an account to "accept an invitation" reads as a mistake, and
     # the invite token would activate a membership that is already active.
     it "sends a reset once the guardian has an account in use" do
@@ -67,6 +98,23 @@ RSpec.describe People::SendGuardianAccessService do
 
       expect(membership.user.reload.reset_password_token).to be_present
     end
+  end
+
+  it "links two guardian rows with the same email to one account and one invite" do
+    other_guardian = create(:guardian, school: school, email: "mae@example.com", cpf: "52998224725")
+
+    described_class.call(guardian: guardian)
+    clear_enqueued_jobs
+
+    expect do
+      described_class.call(guardian: other_guardian)
+    end.not_to have_enqueued_job(People::InviteMembershipNotificationJob)
+
+    user = User.find_by(email: "mae@example.com")
+    expect(guardian.reload.user_id).to eq(user.id)
+    expect(other_guardian.reload.user_id).to eq(user.id)
+    expect(school.memberships.where(role: "guardian", user: user).count).to eq(1)
+    expect(MembershipInviteToken.active.count).to eq(1)
   end
 
   # A parent who is also a member of staff is one person with one way in.

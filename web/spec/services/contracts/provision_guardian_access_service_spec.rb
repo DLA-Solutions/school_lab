@@ -50,6 +50,29 @@ RSpec.describe Contracts::ProvisionGuardianAccessService do
     expect(result.data[:reason]).to eq(:already_has_access)
   end
 
+  it "sends only one invite when several signed contracts share the same payer guardian" do
+    other_student = create(:student, school: school)
+    create(:student_guardian, school: school, student: other_student, guardian: payer)
+    contract_two = create(
+      :contract, school: school, student: other_student, payer_guardian: payer,
+                 signature_status: "signed", signed_at: Time.current
+    )
+    third_student = create(:student, school: school)
+    create(:student_guardian, school: school, student: third_student, guardian: payer)
+    contract_three = create(
+      :contract, school: school, student: third_student, payer_guardian: payer,
+                 signature_status: "signed", signed_at: Time.current
+    )
+
+    described_class.call(contract: contract)
+    described_class.call(contract: contract_two)
+    described_class.call(contract: contract_three)
+
+    expect(school.memberships.where(role: "guardian").count).to eq(1)
+    expect(MembershipInviteToken.active.count).to eq(1)
+    expect(ActionMailer::Base.deliveries.size).to eq(0)
+  end
+
   it "succeeds without sending when no payer can be resolved" do
     contract.update!(payer_guardian: nil)
     link.discard!

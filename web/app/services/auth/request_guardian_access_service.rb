@@ -18,8 +18,15 @@ module Auth
       # Still success: the caller must not be able to tell a malformed CPF from an unknown one.
       return ResponseService.success if cpf.blank?
 
+      seen_school_emails = Set.new
+
       Guardian.kept.where(cpf: cpf).find_each do |guardian|
         next if guardian.email.blank?
+
+        dedupe_key = [ guardian.school_id, guardian.email.to_s.strip.downcase ]
+        next if seen_school_emails.include?(dedupe_key)
+
+        seen_school_emails.add(dedupe_key)
 
         People::SendGuardianAccessService.call(guardian: guardian)
       end
