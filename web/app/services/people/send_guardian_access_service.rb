@@ -75,18 +75,33 @@ module People
     # a guardian who already has an account to "accept an invitation" reads as a mistake, and the
     # invite token would activate a membership that is already active.
     def deliver(membership)
+      invite_skipped = false
+
       if membership.invited?
-        People::InviteMembershipService.call(membership: membership, inviter: actor)
+        if pending_active_invite?(membership)
+          invite_skipped = true
+        else
+          People::InviteMembershipService.call(membership: membership, inviter: actor)
+        end
       else
         Auth::RequestPasswordResetService.call(email: membership.user.email)
       end
 
-      Rails.logger.info(
-        { event: "guardian.access_sent", guardian_id: guardian.id,
-          membership_status: membership.status, actor_id: actor&.id }.to_json
-      )
+      log_payload = {
+        event: "guardian.access_sent",
+        guardian_id: guardian.id,
+        membership_status: membership.status,
+        actor_id: actor&.id
+      }
+      log_payload[:invite_skipped] = true if invite_skipped
+
+      Rails.logger.info(log_payload.to_json)
 
       ResponseService.success(data: { guardian: guardian, membership: membership })
+    end
+
+    def pending_active_invite?(membership)
+      membership.invited? && membership.membership_invite_tokens.active.exists?
     end
 
     def no_email
