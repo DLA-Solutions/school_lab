@@ -14,6 +14,9 @@ module Gateways
             raise Gateways::BankSlip::ValidationError.new(error.message, details: error.details, **diagnostics(error))
           when SchoolLab::Integrations::Inter::AuthenticationError
             raise Gateways::BankSlip::AuthenticationError.new(error.message, **diagnostics(error))
+          when SchoolLab::Integrations::Inter::RateLimitError
+            raise Gateways::BankSlip::RateLimitError.new(error.message, retry_after: error.retry_after,
+                                                                        **diagnostics(error))
           when SchoolLab::Integrations::Inter::TransientError
             raise Gateways::BankSlip::TransientError.new(error.message, **diagnostics(error))
           when SchoolLab::Integrations::Inter::UnexpectedResponseError

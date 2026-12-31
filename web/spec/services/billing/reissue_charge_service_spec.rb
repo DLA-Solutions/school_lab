@@ -3,6 +3,8 @@
 require "rails_helper"
 
 RSpec.describe Billing::ReissueChargeService do
+  include ActiveJob::TestHelper
+
   subject(:result) { described_class.call(charge: charge, adapter: adapter, new_due_date: new_due_date) }
 
   let(:school) { create(:school) }
@@ -127,5 +129,12 @@ RSpec.describe Billing::ReissueChargeService do
       pending_issuance = charge.reload.charge_issuances.order(:id).last
       expect(pending_issuance.status).to eq("pending")
     end
+  end
+
+  it "hands the new boleto to the job when the bank rate-limits the reissue" do
+    allow(adapter).to receive(:issue).and_raise(Gateways::BankSlip::RateLimitError, "Provider rate limit (429)")
+
+    expect { result }.to have_enqueued_job(Billing::IssueChargeJob).with(charge.id, school.id)
+    expect(result).to be_success
   end
 end

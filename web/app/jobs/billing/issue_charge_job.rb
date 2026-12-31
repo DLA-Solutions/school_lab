@@ -6,9 +6,27 @@ module Billing
 
     MAX_ATTEMPTS = 5
 
+    # Banco Inter limits calls per minute: space a school's batch out, and on a 429 wait whole
+    # minutes (longer on each attempt, about 35 minutes end to end).
+    BATCH_SPACING = 7.seconds
+    RATE_LIMIT_MAX_ATTEMPTS = 10
+    RATE_LIMIT_WAIT_STEP = 1.minute
+    RATE_LIMIT_MAX_WAIT = 5.minutes
+    # Spreads the retries of a batch so they do not all come back at the same instant.
+    RATE_LIMIT_JITTER_SECONDS = 30
+
     retry_on Gateways::BankSlip::TransientError, wait: :polynomially_longer, attempts: MAX_ATTEMPTS
+    # Declared after the generic handler so it takes precedence for rate limits.
+    rescue_from Gateways::BankSlip::RateLimitError, with: :retry_after_rate_limit
 
     discard_on ActiveRecord::RecordNotFound
+
+    # `position` is the charge's place (from zero) in the batch being enqueued.
+    def self.enqueue_spaced(charge_id, school_id, position:)
+      return perform_later(charge_id, school_id) if position.zero?
+
+      set(wait: position * BATCH_SPACING).perform_later(charge_id, school_id)
+    end
 
     def perform(charge_id, school_id)
       school = School.kept.find(school_id)
@@ -40,7 +58,17 @@ module Billing
       return unless issuance
 
       issuance.update!(last_error: Billing::IssuanceErrorSerializer.call(error))
-      issuance.mark_failed! if executions >= MAX_ATTEMPTS && issuance.may_mark_failed?
+      max_attempts = error.is_a?(Gateways::BankSlip::RateLimitError) ? RATE_LIMIT_MAX_ATTEMPTS : MAX_ATTEMPTS
+      issuance.mark_failed! if executions >= max_attempts && issuance.may_mark_failed?
+    end
+
+    def retry_after_rate_limit(error)
+      raise error if executions >= RATE_LIMIT_MAX_ATTEMPTS
+
+      backoff = [ executions * RATE_LIMIT_WAIT_STEP, RATE_LIMIT_MAX_WAIT ].min
+      wait = [ backoff.to_i, error.retry_after.to_i ].max
+
+      retry_job wait: (wait + rand(RATE_LIMIT_JITTER_SECONDS)).seconds
     end
   end
 end

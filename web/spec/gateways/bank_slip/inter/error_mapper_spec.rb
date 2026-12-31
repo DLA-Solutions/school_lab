@@ -3,6 +3,16 @@
 require "rails_helper"
 
 RSpec.describe Gateways::BankSlip::Inter::ErrorMapper do
+  it "maps a rate limit to the retryable port error, keeping Retry-After" do
+    error = SchoolLab::Integrations::Inter::RateLimitError.new("429", retry_after: 30, http_status: 429)
+
+    expect { described_class.map(error) }.to raise_error(Gateways::BankSlip::RateLimitError) { |mapped|
+      expect(mapped).to be_a(Gateways::BankSlip::TransientError)
+      expect(mapped.retry_after).to eq(30)
+      expect(mapped.http_status).to eq(429)
+    }
+  end
+
   def mapped(error)
     described_class.map(error)
   rescue Gateways::BankSlip::Error => e

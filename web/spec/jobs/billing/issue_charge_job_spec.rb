@@ -4,6 +4,7 @@ require "rails_helper"
 
 RSpec.describe Billing::IssueChargeJob, type: :job do
   include ActiveJob::TestHelper
+  include ActiveSupport::Testing::TimeHelpers
 
   let(:school) { create(:school) }
   let!(:billing_settings) { create(:school_billing_settings, :issuance_ready, school: school) }
@@ -93,6 +94,64 @@ RSpec.describe Billing::IssueChargeJob, type: :job do
       "error_class" => "Gateways::BankSlip::AuthenticationError",
       "message" => "Provider authentication failed (401)"
     )
+  end
+
+  describe "rate limits (429)" do
+    let(:rate_limit) { Gateways::BankSlip::RateLimitError.new("Provider rate limit (429)", http_status: 429) }
+
+    def retried_job
+      SolidQueue::Job.where(class_name: described_class.name).order(:id).last
+    end
+
+    it "retries at least a minute later and issues the charge on the next attempt" do
+      attempts = 0
+      allow(adapter).to receive(:issue) { (attempts += 1) == 1 ? raise(rate_limit) : issuance_result }
+
+      freeze_time do
+        described_class.perform_now(charge.id, school.id)
+
+        expect(retried_job.scheduled_at).to be >= 1.minute.from_now
+        expect(charge.reload.current_issuance.status).to eq("pending")
+      end
+
+      described_class.perform_now(charge.id, school.id)
+
+      expect(charge.reload.provider_invoice_id).to eq("fake-invoice-job")
+      expect(charge.current_issuance.status).to eq("issued")
+    end
+
+    it "waits for the provider's Retry-After when it is longer" do
+      allow(adapter).to receive(:issue).and_raise(
+        Gateways::BankSlip::RateLimitError.new("Provider rate limit (429)", retry_after: 600)
+      )
+
+      freeze_time do
+        described_class.perform_now(charge.id, school.id)
+
+        expect(retried_job.scheduled_at).to be >= 10.minutes.from_now
+      end
+    end
+
+    it "keeps the issuance pending past the generic attempt limit" do
+      allow(adapter).to receive(:issue).and_raise(rate_limit)
+      job = described_class.new(charge.id, school.id)
+      job.executions = described_class::MAX_ATTEMPTS
+
+      expect { job.perform_now }
+        .to change { SolidQueue::Job.where(class_name: described_class.name).count }.by(1)
+
+      expect(charge.reload.current_issuance.status).to eq("pending")
+    end
+
+    it "marks the issuance failed once the rate limit attempts are exhausted" do
+      allow(adapter).to receive(:issue).and_raise(rate_limit)
+      job = described_class.new(charge.id, school.id)
+      job.executions = described_class::RATE_LIMIT_MAX_ATTEMPTS - 1
+
+      expect { job.perform_now }.to raise_error(Gateways::BankSlip::RateLimitError)
+
+      expect(charge.reload.current_issuance.status).to eq("failed")
+    end
   end
 
   it "does not persist jobs when charge generation rolls back" do

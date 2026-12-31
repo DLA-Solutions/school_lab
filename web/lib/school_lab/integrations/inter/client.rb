@@ -160,6 +160,9 @@ module SchoolLab
                                                                     **error_context(code, body))
           when 401, 403
             raise AuthenticationError.new("Provider authentication failed (#{code})", **error_context(code, body))
+          when 429
+            raise RateLimitError.new("Provider rate limit (429)", retry_after: retry_after_seconds(response),
+                                                                  **error_context(code, body))
           when 500..599
             raise TransientError.new("Provider server error (#{code})", **error_context(code, body))
           else
@@ -172,6 +175,12 @@ module SchoolLab
         def connection_error(error)
           TransientError.new("Provider connection error", cause_class: error.cause_class,
                                                           cause_message: error.cause_message)
+        end
+
+        # Only the delay-in-seconds form of the header; an HTTP date is ignored and the caller's
+        # own backoff applies.
+        def retry_after_seconds(response)
+          Integer(response.headers["Retry-After"].to_s, 10, exception: false)
         end
 
         def error_context(code, body)

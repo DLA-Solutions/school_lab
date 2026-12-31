@@ -233,6 +233,30 @@ RSpec.describe SchoolLab::Integrations::Inter::Client do
       .to raise_error(SchoolLab::Integrations::Inter::TransientError, /connection error/)
   end
 
+  describe "rate limits" do
+    it "raises a transient RateLimitError with Retry-After when the API answers 429" do
+      stub_inter_token
+      stub_request(:get, "#{INTER_TEST_API_BASE_URL}/cobranca/v3/bad")
+        .to_return(status: 429, headers: { "Retry-After" => "90" })
+
+      expect { client.get("/cobranca/v3/bad") }
+        .to raise_error(SchoolLab::Integrations::Inter::RateLimitError) { |error|
+          expect(error).to be_a(SchoolLab::Integrations::Inter::TransientError)
+          expect(error.http_status).to eq(429)
+          expect(error.retry_after).to eq(90)
+        }
+    end
+
+    it "raises RateLimitError when the token endpoint answers 429 without Retry-After" do
+      stub_request(:post, INTER_TEST_TOKEN_URL).to_return(status: 429)
+
+      expect { client.get("/cobranca/v3/bad") }
+        .to raise_error(SchoolLab::Integrations::Inter::RateLimitError) { |error|
+          expect(error.retry_after).to be_nil
+        }
+    end
+  end
+
   describe "connection failures" do
     it "keeps the public message and exposes a timeout as the root cause" do
       stub_inter_api(:get, "/cobranca/v3/timeout").to_timeout

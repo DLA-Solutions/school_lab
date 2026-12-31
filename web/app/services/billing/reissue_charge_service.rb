@@ -59,7 +59,17 @@ module Billing
       end
 
       charge.update!(due_date: target_due_date)
+      issue_or_defer
+    end
+
+    # The old boleto is already cancelled, so a rate-limited bank must not leave the charge
+    # without one: hand the issuance to the job, which waits and retries.
+    def issue_or_defer
       IssueChargeService.call(charge: charge, adapter: adapter)
+    rescue Gateways::BankSlip::RateLimitError
+      Billing::IssueChargeJob.set(wait: Billing::IssueChargeJob::RATE_LIMIT_WAIT_STEP)
+                             .perform_later(charge.id, charge.school_id)
+      ResponseService.success(data: charge.reload)
     end
 
     def invoice_settled_after_cancel?
@@ -67,7 +77,7 @@ module Billing
       return false unless issuance&.provider_invoice_id
 
       adapter.fetch_invoice(provider_invoice_id: issuance.provider_invoice_id).status == "paid"
-    rescue Gateways::BankSlip::ProviderError
+    rescue Gateways::BankSlip::ProviderError, Gateways::BankSlip::RateLimitError
       false
     end
 
