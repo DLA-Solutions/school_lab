@@ -4,6 +4,7 @@ require "rails_helper"
 
 RSpec.describe Billing::BulkGenerateChargesService do
   include ActiveJob::TestHelper
+  include ActiveSupport::Testing::TimeHelpers
 
   subject(:result) do
     described_class.call(
@@ -46,6 +47,45 @@ RSpec.describe Billing::BulkGenerateChargesService do
       applied = charge.applied_discounts.sole
       expect(applied.discount_type).to eq("plan_discount")
       expect(applied.amount_cents).to eq(10_000)
+    end
+  end
+
+  context "when the billing period is January" do
+    let(:billing_period) { "2027-01" }
+
+    it "charges half the tuition" do
+      charge = result.data.fetch(:created_charges).first
+
+      expect(charge.original_amount_cents).to eq(37_500)
+      expect(charge.discount_amount_cents).to eq(0)
+      expect(charge.total_amount_cents).to eq(37_500)
+      expect(contract.reload.negotiated_amount_cents).to eq(75_000)
+    end
+
+    it "halves the plan discount record with the charge" do
+      contract.update!(plan_discount: create(:plan_discount, school: school, percent: 10))
+
+      charge = result.data.fetch(:created_charges).first
+
+      expect(charge.original_amount_cents).to eq(50_000)
+      expect(charge.total_amount_cents).to eq(45_000)
+      expect(charge.applied_discounts.sole.amount_cents).to eq(5_000)
+    end
+  end
+
+  it "spaces out the issuance of consecutive boletos" do
+    other_student = create(:student, school: school)
+    create(:student_guardian, school: school, student: other_student, guardian: guardian, primary_guardian: true)
+    other_contract = create(:contract, school: school, student: other_student, billing_plan: billing_plan,
+                                       payer_guardian: guardian, status: "active")
+
+    freeze_time do
+      described_class.call(school: school, contract_ids: [ contract.id, other_contract.id ],
+                           billing_period: billing_period)
+
+      delays = enqueued_jobs.select { |job| job["job_class"] == "Billing::IssueChargeJob" }
+                            .map { |job| job[:at] }
+      expect(delays).to eq([ nil, 7.seconds.from_now.to_f ])
     end
   end
 

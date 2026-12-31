@@ -51,6 +51,7 @@ RSpec.describe "Api::V1::Schools::Billing::ChargeGenerations", type: :request do
           body = JSON.parse(response.body).fetch("data")
           expect(body["created_charges"]).to eq(1)
           expect(body["skipped_contract_ids"]).to eq([])
+          expect(body["contract_ids_without_payer"]).to eq([])
           expect(Charge.kept.where(school: school, billing_period: Date.new(2026, 8, 1)).count).to eq(1)
         end
       end

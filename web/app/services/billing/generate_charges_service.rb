@@ -1,6 +1,9 @@
 # frozen_string_literal: true
 
 module Billing
+  # The month's tuition sweep: one boleto per enrolled child, on the contract standing for that
+  # child (`BulkBillableContracts`), in the name of its financial responsible (`Contract#payer`).
+  # Siblings sharing a payer get one charge each.
   class GenerateChargesService < ApplicationService
     def initialize(school:, billing_period:)
       @school = school
@@ -10,18 +13,24 @@ module Billing
     def call
       created = []
       skipped_contract_ids = []
+      without_payer = []
 
-      active_contracts.find_each do |contract|
-        guardian = financial_guardian_for(contract)
-        next unless guardian
+      billable_contracts.find_each do |contract|
+        next skipped_contract_ids << contract.id if already_billed_student_ids.include?(contract.student_id)
 
-        create_charge_for(contract, guardian, created, skipped_contract_ids)
+        payer = contract.payer
+        next without_payer << contract.id if payer.blank?
+
+        create_charge_for(contract, payer, created, skipped_contract_ids)
       end
+
+      log_summary(created, skipped_contract_ids, without_payer)
 
       ResponseService.success(
         data: {
           created_charges: created,
-          skipped_contract_ids: skipped_contract_ids
+          skipped_contract_ids: skipped_contract_ids,
+          contract_ids_without_payer: without_payer
         }
       )
     end
@@ -30,30 +39,48 @@ module Billing
 
     attr_reader :school, :billing_period
 
-    def active_contracts
-      school.contracts.active.includes(:student, :billing_plan, :plan_discount)
+    def billable_contracts
+      Billing::BulkBillableContracts.for(school.contracts)
+                                    .includes(:billing_plan, :plan_discount, :payer_guardian, :student)
     end
 
-    def create_charge_for(contract, guardian, created, skipped_contract_ids)
+    # The unique index only covers one contract per period. A child whose standing contract
+    # changed may already be billed on the previous one; a cancelled charge does not count.
+    def already_billed_student_ids
+      @already_billed_student_ids ||= school.charges.kept
+                                            .where(kind: "tuition", billing_period: normalized_billing_period)
+                                            .where.not(status: "cancelled")
+                                            .joins(:contract)
+                                            .pluck("contracts.student_id")
+                                            .to_set
+    end
+
+    def create_charge_for(contract, payer, created, skipped_contract_ids)
       ActiveRecord::Base.transaction do
-        charge = build_charge(contract, guardian)
+        charge = build_charge(contract, payer)
         classification = classify_charge!(charge, code: "tuition")
         raise ActiveRecord::Rollback unless classification.success?
 
         charge.save!
         record_plan_discount!(charge, contract)
-        Billing::IssueChargeJob.perform_later(charge.id, school.id)
+        Billing::IssueChargeJob.enqueue_spaced(charge.id, school.id, position: created.size)
         created << charge
       end
     rescue ActiveRecord::RecordNotUnique
       skipped_contract_ids << contract.id
     end
 
-    def financial_guardian_for(contract)
-      link = StudentGuardian.kept.find_by(student_id: contract.student_id, school_id: school.id,
-                                          primary_guardian: true)
-      link ||= StudentGuardian.kept.find_by(student_id: contract.student_id, school_id: school.id)
-      link&.guardian
+    def log_summary(created, skipped_contract_ids, without_payer)
+      Rails.logger.info(
+        {
+          event: "charge.monthly_generated",
+          school_id: school.id,
+          billing_period: normalized_billing_period.to_s,
+          created: created.size,
+          skipped_contract_ids: skipped_contract_ids,
+          contract_ids_without_payer: without_payer
+        }.to_json
+      )
     end
 
     def build_charge(contract, guardian)
@@ -72,7 +99,7 @@ module Billing
     end
 
     def tuition_amounts_for(contract)
-      Billing::ContractTuitionAmounts.for(contract)
+      Billing::TuitionChargeAmounts.for(contract, billing_period: normalized_billing_period)
     end
 
     def record_plan_discount!(charge, contract)

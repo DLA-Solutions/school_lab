@@ -2,7 +2,7 @@
 
 module Billing
   # Raises the month's tuition for a set of contracts the school picked by hand, at each
-  # contract's own monthly amount, and hands every one of them to the bank in the same pass.
+  # contract's own monthly amount (halved in January, `TuitionChargeAmounts`), and hands every one of them to the bank in the same pass.
   # Only the standing contract of an enrolled child is billed (`BulkBillableContracts`); any other
   # id the client sends is reported as ineligible, so a child never gets two boletos. A contract
   # the period already covers is reported as skipped — a different reason, a different list.
@@ -34,7 +34,7 @@ module Billing
         payer = payer_for(contract)
         next without_payer << contract.id if payer.blank?
 
-        charge = persist_charge(contract, payer)
+        charge = persist_charge(contract, payer, position: created.size)
         charge ? created << charge : skipped << contract.id
       end
 
@@ -88,7 +88,7 @@ module Billing
 
     # The charge and its hand-off to the bank go together: a charge saved without an issuance
     # queued is a boleto the family never receives.
-    def persist_charge(contract, payer)
+    def persist_charge(contract, payer, position:)
       charge = nil
 
       ActiveRecord::Base.transaction do
@@ -98,7 +98,7 @@ module Billing
 
         charge.save!
         record_plan_discount!(charge, contract)
-        Billing::IssueChargeJob.perform_later(charge.id, school.id)
+        Billing::IssueChargeJob.enqueue_spaced(charge.id, school.id, position: position)
       end
 
       charge
@@ -123,7 +123,7 @@ module Billing
     end
 
     def tuition_amounts_for(contract)
-      Billing::ContractTuitionAmounts.for(contract)
+      Billing::TuitionChargeAmounts.for(contract, billing_period: period)
     end
 
     def record_plan_discount!(charge, contract)

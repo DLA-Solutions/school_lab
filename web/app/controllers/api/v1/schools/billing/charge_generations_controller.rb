@@ -17,7 +17,8 @@ module Api
               render json: {
                 data: {
                   created_charges: data.fetch(:created_charges).size,
-                  skipped_contract_ids: data.fetch(:skipped_contract_ids)
+                  skipped_contract_ids: data.fetch(:skipped_contract_ids),
+                  contract_ids_without_payer: data.fetch(:contract_ids_without_payer)
                 }
               }, status: :created
             end
