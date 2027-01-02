@@ -143,17 +143,31 @@ RSpec.describe Gateways::BankSlip::Inter::RequestPayload do
     end
   end
 
-  describe "multa and desconto (not confirmed in this PR — see docs/open-questions.md)" do
+  describe "multa (not confirmed — see docs/open-questions.md)" do
     it "omits multa even when a fine is configured, pending enum confirmation" do
       payload = described_class.from(build_request(fine_type: "percent", fine_rate_percent: BigDecimal("2.0")))
 
       expect(payload).not_to have_key(:multa)
     end
+  end
 
-    it "omits desconto even when an early payment discount is configured, pending enum confirmation" do
-      payload = described_class.from(build_request(early_payment_discount_percent: BigDecimal("5.0")))
+  describe "desconto" do
+    it "sends the percentage and how many days before the due date it ends" do
+      payload = described_class.from(build_request(early_payment_discount_percent: BigDecimal("10.0"),
+                                                   early_payment_discount_deadline: Date.new(2026, 12, 5)))
 
-      expect(payload).not_to have_key(:desconto)
+      expect(payload[:desconto]).to eq(codigo: "PERCENTUALDATAINFORMADA", taxa: 10.0, quantidadeDias: 5)
+    end
+
+    it "sends zero days when the deadline is the due date" do
+      payload = described_class.from(build_request(early_payment_discount_percent: BigDecimal("10.0"),
+                                                   early_payment_discount_deadline: Date.new(2026, 12, 10)))
+
+      expect(payload[:desconto][:quantidadeDias]).to eq(0)
+    end
+
+    it "is omitted when the charge earns no discount" do
+      expect(described_class.from(build_request)).not_to have_key(:desconto)
     end
   end
 

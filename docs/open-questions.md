@@ -292,16 +292,12 @@ in `docs/prds/fintech-first.md` (Open items).
   - **`mora` (interest) — decided:** `mora.codigo = "TAXAMENSAL"` for the monthly rate from
     `school_billing_settings.interest_rate_percent`, same gating as Cora (issuance already
     blocked upstream without a configured rate).
-  - **`multa`/`desconto` (fine/early-payment discount) — open, stubbed intentionally:** the
-    `codigo` enum values for Inter's fine and discount types were **not** confirmed with
-    confidence in this PR — developers.inter.co's API reference renders client-side and could
-    not be fetched by automated tooling; no independent source turned up the exact enum
-    strings either. `Gateways::BankSlip::Inter::RequestPayload#multa_payload` and
-    `#desconto_payload` are left as explicit no-ops (`# TODO`, returning `nil`) rather than
-    guessing a vendor code that could silently misconfigure a real boleto's fine/discount.
-    Mirrors Cora's own fine/discount being PR2-scope per the late-fee decision above. Needs a
-    follow-up PR once the exact enum is confirmed (official docs, vendor support, or a sandbox
-    trace).
+  - **`desconto` — decided:** `PERCENTUALDATAINFORMADA` with `taxa` and `quantidadeDias`
+    (Inter's Cobrança v3 OpenAPI schema, read from third-party mirrors). Sent on tuition boletos
+    for February–December periods (`Billing::PunctualityDiscount`); not yet verified against a
+    real Inter response.
+  - **`multa` (fine) — open, stubbed intentionally:** `RequestPayload#multa_payload` is still a
+    no-op.
   - **`GET /cobranca/v3/cobrancas` (list/search) — moderately confirmed, not firsthand:** the
     collection-listing endpoint behind `Gateways::BankSlip::Inter::Adapter#list_invoices`
     (query params `dataInicial`/`dataFinal`/`tamanhoPagina`, paginated `{cobrancas: [...]}`

@@ -16,6 +16,9 @@ module Gateways
         guardian = charge.guardian
         description = resolve_service_description(charge, service_description)
         settings = Billing::SchoolSettings.for(charge.school)
+        discount = Billing::PunctualityDiscount.for(
+          charge, settings: settings, today: Billing::SchoolTimezone.today_for(charge.school)
+        )
 
         ValueObjects::IssueRequest.new(
           idempotency_key: idempotency_key || "charge-#{charge.id}",
@@ -26,7 +29,8 @@ module Gateways
           school_id: charge.school_id,
           charge_id: charge.id,
           interest_rate_percent: settings.interest_rate_percent,
-          early_payment_discount_percent: settings.early_payment_discount_percent,
+          early_payment_discount_percent: discount&.percent,
+          early_payment_discount_deadline: discount&.deadline,
           fine_type: settings.fine_type,
           fine_rate_percent: settings.fine_rate_percent,
           fine_amount_cents: settings.fine_amount_cents,

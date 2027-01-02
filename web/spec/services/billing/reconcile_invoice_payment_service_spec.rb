@@ -48,6 +48,25 @@ RSpec.describe Billing::ReconcileInvoicePaymentService do
     expect(webhook_event.reload.observed_status).to eq("open")
   end
 
+  it "settles the charge when the family pays less, having earned the punctuality discount" do
+    paid = (charge.total_amount_cents * 9) / 10
+    invoice = adapter.fetch_invoice(provider_invoice_id: issuance.provider_invoice_id).with(
+      status: "paid",
+      payments: [
+        Gateways::BankSlip::ValueObjects::RemotePayment.new(
+          provider_payment_id: "discounted", paid_amount_cents: paid, paid_at: Time.current, payment_method: "pix"
+        )
+      ]
+    )
+    allow(adapter).to receive(:fetch_invoice).and_return(invoice)
+
+    result = described_class.call(webhook_event: webhook_event, adapter: adapter)
+
+    expect(result).to be_success
+    expect(charge.reload).to be_paid
+    expect(charge.payments.sole.paid_amount_cents).to eq(paid)
+  end
+
   it "transitions overdue charges to paid" do
     charge.mark_overdue!
     adapter.settle_invoice!(provider_invoice_id: issuance.provider_invoice_id, payment_method: "boleto")

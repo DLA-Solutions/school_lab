@@ -17,8 +17,11 @@ module Gateways
 
         PHONE_COUNTRY_PREFIX = "+55"
 
-        # `mensagem.linha1..linha5`. The 78-character width comes from a secondary source, not
-        # from Inter's own reference (see `multa_payload` on why that cannot be read).
+        # `desconto.codigo` for a percentage, from Inter's Cobrança v3 OpenAPI schema
+        # (`DescontoTaxa`: codigo, taxa, quantidadeDias = days before the due date).
+        DISCOUNT_CODE = "PERCENTUALDATAINFORMADA"
+
+        # `mensagem.linha1..linha5`, 78 characters each (Inter's Cobrança v3 OpenAPI schema).
         MESSAGE_LINE_LENGTH = 78
         MESSAGE_MAX_LINES = 5
 
@@ -150,10 +153,16 @@ module Gateways
         end
         private_class_method :multa_payload
 
-        # TODO: same gap as multa_payload — `desconto.codigo` enum not confirmed. See
-        # docs/open-questions.md.
-        def desconto_payload(_issue_request)
-          nil
+        def desconto_payload(issue_request)
+          percent = issue_request.early_payment_discount_percent
+          deadline = issue_request.early_payment_discount_deadline
+          return nil if percent.blank? || deadline.blank?
+
+          {
+            codigo: DISCOUNT_CODE,
+            taxa: percent.to_d.round(2).to_f,
+            quantidadeDias: (issue_request.due_date - deadline).to_i
+          }
         end
         private_class_method :desconto_payload
       end

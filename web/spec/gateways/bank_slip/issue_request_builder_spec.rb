@@ -183,6 +183,7 @@ RSpec.describe Gateways::BankSlip::IssueRequestBuilder do
     end
 
     it "maps billing settings for discount and fine into the issue request" do
+      charge.update!(billing_period: due_date.next_month.beginning_of_month.then { |month| month.month == 1 ? month.next_month : month })
       billing_settings.update!(
         early_payment_discount_percent: 5.0,
         early_payment_discount_day: 5,
