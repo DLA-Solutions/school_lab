@@ -184,8 +184,14 @@ RSpec.describe Billing::GenerateChargesService do
     expect(charge.contract_id).to eq(newer.id)
   end
 
-  it "does not bill a child who is no longer enrolled" do
+  it "does not bill a transferred student" do
     student.update!(status: "transferred")
+
+    expect { result }.not_to change(Charge, :count)
+  end
+
+  it "does not bill a discarded student" do
+    student.discard!
 
     expect { result }.not_to change(Charge, :count)
   end

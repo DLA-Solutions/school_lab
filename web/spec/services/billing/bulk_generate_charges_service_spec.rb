@@ -50,6 +50,16 @@ RSpec.describe Billing::BulkGenerateChargesService do
     end
   end
 
+  { "transferred" => ->(student) { student.update!(status: "transferred") },
+    "discarded" => ->(student) { student.discard! } }.each do |state, change|
+    it "does not bill a #{state} student, even when the contract id is posted" do
+      change.call(student)
+
+      expect { result }.not_to change(Charge, :count)
+      expect(result.data.fetch(:ineligible_contract_ids)).to eq([ contract.id ])
+    end
+  end
+
   context "when the billing period is January" do
     let(:billing_period) { "2027-01" }
 
