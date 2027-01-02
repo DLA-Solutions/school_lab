@@ -17,6 +17,11 @@ module Gateways
 
         PHONE_COUNTRY_PREFIX = "+55"
 
+        # `mensagem.linha1..linha5`. The 78-character width comes from a secondary source, not
+        # from Inter's own reference (see `multa_payload` on why that cannot be read).
+        MESSAGE_LINE_LENGTH = 78
+        MESSAGE_MAX_LINES = 5
+
         module_function
 
         def from(issue_request)
@@ -37,6 +42,9 @@ module Gateways
 
           desconto = desconto_payload(issue_request)
           payload[:desconto] = desconto if desconto
+
+          mensagem = message_payload(issue_request)
+          payload[:mensagem] = mensagem if mensagem
 
           payload.compact
         end
@@ -80,6 +88,30 @@ module Gateways
           }
         end
         private_class_method :address_payload
+
+        # The student's full name, so a family with siblings can tell the boletos apart. Wrapped
+        # between words (a single word wider than a line is split), never shortened.
+        def message_payload(issue_request)
+          return nil if issue_request.student_name.blank?
+
+          text = I18n.t("billing.boleto.student_line", name: issue_request.student_name, locale: :"pt-BR")
+
+          wrap(text).first(MESSAGE_MAX_LINES).each.with_index(1).to_h { |line, number| [ :"linha#{number}", line ] }
+        end
+        private_class_method :message_payload
+
+        def wrap(text)
+          words = text.split.flat_map { |word| word.scan(/.{1,#{MESSAGE_LINE_LENGTH}}/o) }
+
+          words.each_with_object([]) do |word, lines|
+            if lines.any? && lines.last.length + 1 + word.length <= MESSAGE_LINE_LENGTH
+              lines[-1] = "#{lines.last} #{word}"
+            else
+              lines << word
+            end
+          end
+        end
+        private_class_method :wrap
 
         # Inter wants area code and number as separate fields, unlike Cora's single phone
         # string. `customer.phone` is already E.164-normalized by

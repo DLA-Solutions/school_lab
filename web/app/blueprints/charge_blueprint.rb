@@ -4,8 +4,16 @@ class ChargeBlueprint < Blueprinter::Base
   identifier :id
 
   fields :billing_period, :original_amount_cents, :discount_amount_cents, :late_fee_amount_cents,
-         :total_amount_cents, :due_date, :status, :kind, :description, :boleto_url,
+         :total_amount_cents, :due_date, :status, :kind, :boleto_url,
          :billing_purpose_id, :billing_purpose_code, :tax_declaration_eligible, :source
+
+  # What a person typed wins; a charge without it names its student, when it has one.
+  field :description do |charge|
+    next charge.description if charge.description.present?
+
+    student = charge.contract&.student
+    I18n.t("billing.boleto.student_line", name: student.name) if student
+  end
 
   # Null on a one-off raised outside any contract — the school bills for things no student is
   # enrolled in, and the listing says so rather than inventing a name.

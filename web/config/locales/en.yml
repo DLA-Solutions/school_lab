@@ -13,6 +13,8 @@ en:
       default_service_description: "School tuition"
     migrated_charge:
       description: "Boleto imported from Banco Inter"
+    boleto:
+      student_line: "Student: %{name}"
     tax_declaration:
       pdf:
         title: "Annual payment declaration"

@@ -37,6 +37,18 @@ RSpec.describe Gateways::BankSlip::IssueRequestBuilder do
   end
 
   describe ".from_charge" do
+    it "names the student of the charge's contract, in full" do
+      charge.contract.student.update!(name: "Pedro  Henrique da Silva")
+
+      expect(described_class.from_charge(charge).student_name).to eq("Pedro Henrique da Silva")
+    end
+
+    it "has no student name for a charge without a contract" do
+      charge.update!(kind: "one_off", contract: nil)
+
+      expect(described_class.from_charge(charge).student_name).to be_nil
+    end
+
     it "maps a complete charge to a valid issue request" do
       stub_guardian_address(
         guardian,

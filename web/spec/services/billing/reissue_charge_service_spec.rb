@@ -131,6 +131,13 @@ RSpec.describe Billing::ReissueChargeService do
     end
   end
 
+  it "names the student on the reissued boleto" do
+    result
+
+    expect(adapter).to have_received(:issue)
+      .with(have_attributes(student_name: charge.contract.student.name))
+  end
+
   it "hands the new boleto to the job when the bank rate-limits the reissue" do
     allow(adapter).to receive(:issue).and_raise(Gateways::BankSlip::RateLimitError, "Provider rate limit (429)")
 

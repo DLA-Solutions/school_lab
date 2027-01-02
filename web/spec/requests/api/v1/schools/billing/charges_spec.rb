@@ -45,6 +45,19 @@ RSpec.describe "Api::V1::Schools::Billing::Charges", type: :request do
         end
       end
 
+      response "200", "describes a charge by its student unless a person typed a description" do
+        let!(:untyped) { create(:charge, school: school, contract: contract, guardian: guardian) }
+        let!(:typed) do
+          create(:charge, school: school, contract: contract, guardian: guardian, description: "Passeio",
+                          billing_period: untyped.billing_period.next_month)
+        end
+
+        run_test! do |response|
+          descriptions = JSON.parse(response.body).fetch("data").to_h { |row| [ row["id"], row["description"] ] }
+          expect(descriptions).to eq(untyped.id => "Aluno: #{student.name}", typed.id => "Passeio")
+        end
+      end
+
       response "200", "exposes the same payment_methods the guardian sees (Inter has no boleto_url)" do
         let!(:charge) do
           create(:charge, school: school, contract: contract, guardian: guardian).tap do |record|

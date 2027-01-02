@@ -14,6 +14,8 @@ pt-BR:
       default_service_description: "Mensalidade escolar"
     migrated_charge:
       description: "Boleto importado do Banco Inter"
+    boleto:
+      student_line: "Aluno: %{name}"
     tax_declaration:
       pdf:
         title: "Declaração anual de pagamentos"

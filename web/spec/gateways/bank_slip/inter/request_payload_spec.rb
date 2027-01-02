@@ -54,6 +54,36 @@ RSpec.describe Gateways::BankSlip::Inter::RequestPayload do
     end
   end
 
+  describe "mensagem" do
+    it "carries the student's full name" do
+      payload = described_class.from(build_request(student_name: "Pedro Henrique da Silva"))
+
+      expect(payload[:mensagem]).to eq(linha1: "Aluno: Pedro Henrique da Silva")
+    end
+
+    it "wraps a long name across lines of at most 78 characters without losing any of it" do
+      name = ([ "Maximiliano" ] * 12).join(" ")
+
+      lines = described_class.from(build_request(student_name: name))[:mensagem]
+
+      expect(lines.keys).to eq(%i[linha1 linha2])
+      expect(lines.values.map(&:length)).to all(be <= 78)
+      expect(lines.values.join(" ")).to eq("Aluno: #{name}")
+    end
+
+    it "splits a single word wider than a line" do
+      name = "A" * 100
+
+      lines = described_class.from(build_request(student_name: name))[:mensagem]
+
+      expect(lines.values.join).to eq("Aluno:#{name}")
+    end
+
+    it "is omitted for a charge with no student" do
+      expect(described_class.from(build_request)).not_to have_key(:mensagem)
+    end
+  end
+
   describe "pagador" do
     it "carries the document as cpfCnpj with tipoPessoa FISICA" do
       payload = described_class.from(build_request)

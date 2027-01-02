@@ -29,7 +29,9 @@ module Gateways
           early_payment_discount_percent: settings.early_payment_discount_percent,
           fine_type: settings.fine_type,
           fine_rate_percent: settings.fine_rate_percent,
-          fine_amount_cents: settings.fine_amount_cents
+          fine_amount_cents: settings.fine_amount_cents,
+          # A charge reaches a student only through its contract; without one there is no name.
+          student_name: charge.contract&.student&.name&.squish.presence
         )
       end
 
